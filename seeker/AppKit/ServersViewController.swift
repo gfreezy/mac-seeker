@@ -1,17 +1,23 @@
 import AppKit
+import Observation
 
 @MainActor
 final class ServersViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     private let service: ConfigurationService
-    private let serverStats: [String: ApiServerStats]
+    private let latencyService: ServerLatencyService
     private let onChange: () -> Void
+    private let searchField = NSSearchField()
     private let table = NSTableView()
     private let detail = NSView()
+    private var pingButton: CallbackButton?
+    private let pingStatusLabel = NSTextField(wrappingLabelWithString: "")
+    private var filteredServers: [ProxyServer] = []
     private var selectedID: ProxyServer.ID?
+    private var isReloadingServers = false
 
-    init(service: ConfigurationService, serverStats: [String: ApiServerStats], onChange: @escaping () -> Void) {
+    init(service: ConfigurationService, latencyService: ServerLatencyService? = nil, onChange: @escaping () -> Void) {
         self.service = service
-        self.serverStats = serverStats
+        self.latencyService = latencyService ?? ServerLatencyService()
         self.onChange = onChange
         super.init(nibName: nil, bundle: nil)
     }
@@ -22,9 +28,15 @@ final class ServersViewController: NSViewController, NSTableViewDataSource, NSTa
     override func loadView() {
         view = NSView()
         let left = NSView()
+        searchField.placeholderString = "Search servers"
+        searchField.setAccessibilityLabel("Search servers")
+        searchField.target = self
+        searchField.action = #selector(searchServers)
+        searchField.sendsWholeSearchString = false
+        searchField.sendsSearchStringImmediately = true
         let scroll = NSScrollView()
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("server"))
-        column.width = 265
+        column.width = 305
         table.addTableColumn(column)
         table.headerView = nil
         table.rowHeight = 52
@@ -40,28 +52,55 @@ final class ServersViewController: NSViewController, NSTableViewDataSource, NSTa
         scroll.contentView.drawsBackground = true
         scroll.contentView.backgroundColor = .windowBackgroundColor
 
-        let add = CallbackButton(title: "Add") { [weak self] in self?.addServer() }
+        let add = CallbackButton(title: "") { [weak self] in self?.addServer() }
         add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
-        let remove = CallbackButton(title: "Delete") { [weak self] in self?.deleteServer() }
+        let remove = CallbackButton(title: "") { [weak self] in self?.deleteServer() }
         remove.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
-        let refresh = CallbackButton(title: "Refresh") { [weak self] in self?.refreshRemote() }
+        let refresh = CallbackButton(title: "") { [weak self] in self?.refreshRemote() }
         refresh.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
-        let buttons = NSStackView(views: [add, remove, NSView(), refresh])
+        for (button, label, identifier) in [
+            (add, "Add server", "servers.add"),
+            (remove, "Delete selected server", "servers.delete"),
+            (refresh, "Refresh remote servers", "servers.refresh"),
+        ] {
+            button.imagePosition = .imageOnly
+            button.toolTip = label
+            button.setAccessibilityLabel(label)
+            button.setAccessibilityIdentifier(identifier)
+        }
+        let ping = CallbackButton(title: "") { [weak self] in self?.pingServers() }
+        ping.image = NSImage(systemSymbolName: "waveform.path", accessibilityDescription: nil)
+        ping.imagePosition = .imageOnly
+        ping.setAccessibilityIdentifier("servers.ping")
+        pingButton = ping
+        let buttons = NSStackView(views: [add, remove, NSView(), ping, refresh])
         buttons.orientation = .horizontal
         buttons.spacing = 8
+        pingStatusLabel.font = .systemFont(ofSize: 11)
+        pingStatusLabel.textColor = .systemRed
+        pingStatusLabel.isHidden = true
+        let footer = NSStackView(views: [pingStatusLabel, buttons])
+        footer.orientation = .vertical
+        footer.alignment = .leading
+        footer.spacing = 6
+        buttons.widthAnchor.constraint(equalTo: footer.widthAnchor).isActive = true
+        pingStatusLabel.widthAnchor.constraint(equalTo: footer.widthAnchor).isActive = true
 
-        [scroll, buttons].forEach {
+        [searchField, scroll, footer].forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false
             left.addSubview($0)
         }
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: left.topAnchor),
+            searchField.topAnchor.constraint(equalTo: left.topAnchor, constant: 8),
+            searchField.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 8),
+            searchField.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -8),
+            scroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: left.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -8),
-            buttons.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 8),
-            buttons.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -8),
-            buttons.bottomAnchor.constraint(equalTo: left.bottomAnchor, constant: -8),
+            scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
+            footer.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 8),
+            footer.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -8),
+            footer.bottomAnchor.constraint(equalTo: left.bottomAnchor, constant: -8),
             buttons.heightAnchor.constraint(equalToConstant: 30),
         ])
 
@@ -70,27 +109,44 @@ final class ServersViewController: NSViewController, NSTableViewDataSource, NSTa
         split.dividerStyle = .thin
         split.addArrangedSubview(left)
         split.addArrangedSubview(detail)
-        left.widthAnchor.constraint(equalToConstant: 285).isActive = true
+        left.widthAnchor.constraint(equalToConstant: 325).isActive = true
         view = split
-        showPlaceholder()
+        reloadServers()
+        updateLatencyUI()
+        observeLatency()
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { service.allServers.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { filteredServers.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let server = service.allServers[row]
+        let server = filteredServers[row]
         let title = NSTextField(labelWithString: server.name.isEmpty ? "(unnamed)" : server.name)
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let latency = latencyService.status(for: server)
+        let latencyLabel = NSTextField(labelWithString: latency.text)
+        latencyLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        latencyLabel.toolTip = latency.errorMessage
+        latencyLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        switch latency {
+        case .measured: latencyLabel.textColor = .systemGreen
+        case .failed: latencyLabel.textColor = .systemRed
+        case .untested, .testing: latencyLabel.textColor = .secondaryLabelColor
+        }
+        let top = NSStackView(views: [title, NSView(), latencyLabel])
+        top.orientation = .horizontal
+        top.spacing = 8
         let source = server.source.isRemote ? "Remote · \(server.protocol.displayName)" : "Local · \(server.protocol.displayName)"
         let subtitle = NSTextField(labelWithString: "\(source)  \(server.addr)")
         subtitle.textColor = .secondaryLabelColor
         subtitle.font = .systemFont(ofSize: 11)
         subtitle.lineBreakMode = .byTruncatingTail
-        let stack = NSStackView(views: [title, subtitle])
+        let stack = NSStackView(views: [top, subtitle])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 3
+        top.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         stack.translatesAutoresizingMaskIntoConstraints = false
         let cell = NSTableCellView()
         cell.addSubview(stack)
@@ -103,14 +159,51 @@ final class ServersViewController: NSViewController, NSTableViewDataSource, NSTa
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !isReloadingServers else { return }
         let row = table.selectedRow
-        guard service.allServers.indices.contains(row) else {
+        guard filteredServers.indices.contains(row) else {
             selectedID = nil
             showPlaceholder()
             return
         }
-        selectedID = service.allServers[row].id
-        showServer(service.allServers[row])
+        selectedID = filteredServers[row].id
+        showServer(filteredServers[row])
+    }
+
+    @objc private func searchServers() {
+        reloadServers()
+    }
+
+    private func reloadServers(preservingEditor: Bool = false) {
+        let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allServers = service.allServers
+        filteredServers = allServers.filter { server in
+            let source: String
+            switch server.source {
+            case .local: source = "Local"
+            case .remote(let url): source = "Remote \(url)"
+            }
+            return query.isEmpty
+                || server.name.localizedCaseInsensitiveContains(query)
+                || server.addr.localizedCaseInsensitiveContains(query)
+                || server.protocol.displayName.localizedCaseInsensitiveContains(query)
+                || server.protocol.rawValue.localizedCaseInsensitiveContains(query)
+                || source.localizedCaseInsensitiveContains(query)
+        }
+
+        isReloadingServers = true
+        defer { isReloadingServers = false }
+        table.reloadData()
+        if let selectedID, let row = filteredServers.firstIndex(where: { $0.id == selectedID }) {
+            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        } else {
+            table.deselectAll(nil)
+            // Let an edited name or address stop matching without interrupting typing.
+            if !preservingEditor || !allServers.contains(where: { $0.id == selectedID }) {
+                selectedID = nil
+                showPlaceholder()
+            }
+        }
     }
 
     private func mutateLocal(id: ProxyServer.ID, _ mutation: (inout ProxyServer) -> Void) {
@@ -118,6 +211,34 @@ final class ServersViewController: NSViewController, NSTableViewDataSource, NSTa
         mutation(&service.configuration.servers[index])
         service.markDirty()
         onChange()
+        reloadServers(preservingEditor: true)
+    }
+
+    private func pingServers() {
+        latencyService.ping(servers: service.allServers, apiAddress: service.configuration.apiAddr)
+    }
+
+    private func updateLatencyUI() {
+        pingButton?.setAccessibilityLabel(latencyService.isTesting ? "Pinging servers" : "Ping all servers")
+        pingButton?.isEnabled = !latencyService.isTesting && !service.isDirty && !service.allServers.isEmpty
+        pingButton?.toolTip = latencyService.isTesting ? "Testing all servers…" : (service.isDirty ? "Save or revert changes before testing servers" : "Ask Seeker to test all servers using the configured ping URLs")
+        pingStatusLabel.stringValue = latencyService.lastError ?? ""
+        pingStatusLabel.isHidden = latencyService.lastError == nil
+        reloadServers(preservingEditor: true)
+    }
+
+    private func observeLatency() {
+        withObservationTracking {
+            _ = latencyService.isTesting
+            _ = latencyService.lastError
+            _ = service.isDirty
+            for server in service.allServers { _ = latencyService.status(for: server) }
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.updateLatencyUI()
+                self?.observeLatency()
+            }
+        }
     }
 
     private func clearDetail() {
@@ -158,7 +279,6 @@ final class ServersViewController: NSViewController, NSTableViewDataSource, NSTa
             let id = server.id
             let name = CallbackTextField(value: server.name) { [weak self] value in
                 self?.mutateLocal(id: id) { $0.name = value }
-                self?.table.reloadData()
             }
             let address = CallbackTextField(value: server.addr, placeholder: "host:port") { [weak self] value in
                 self?.mutateLocal(id: id) { $0.addr = value }
@@ -173,7 +293,6 @@ final class ServersViewController: NSViewController, NSTableViewDataSource, NSTa
                     $0.protocol = protocols[index]
                     if $0.protocol != .hysteria2 { $0.mimic = nil }
                 }
-                self?.table.reloadData()
                 if let updated = self?.service.configuration.servers.first(where: { $0.id == id }) {
                     self?.showServer(updated)
                 }
@@ -341,11 +460,11 @@ final class ServersViewController: NSViewController, NSTableViewDataSource, NSTa
         let server = ProxyServer(name: name, addr: "127.0.0.1:1080", protocol: .http)
         service.addServer(server)
         onChange()
-        table.reloadData()
-        if let row = service.allServers.firstIndex(where: { $0.id == server.id }) {
-            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            table.scrollRowToVisible(row)
-        }
+        searchField.stringValue = ""
+        selectedID = server.id
+        reloadServers()
+        showServer(server)
+        table.scrollRowToVisible(table.selectedRow)
     }
 
     private func deleteServer() {
@@ -354,16 +473,14 @@ final class ServersViewController: NSViewController, NSTableViewDataSource, NSTa
         service.removeServer(at: index)
         onChange()
         self.selectedID = nil
-        table.reloadData()
-        table.deselectAll(nil)
-        showPlaceholder()
+        reloadServers()
     }
 
     private func refreshRemote() {
         Task { @MainActor [weak self] in
             guard let self else { return }
             await self.service.refreshRemoteServers()
-            self.table.reloadData()
+            self.reloadServers()
         }
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import OSLog
+import Observation
 import ServiceManagement
 
 private let menuBarLogger = Logger(
@@ -46,6 +47,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let rootMenu = NSMenu()
     private var statusTimer: Timer?
     private var isMenuOpen = false
+    private var isInvalidated = false
 
     init(
         state: GlobalStateVm,
@@ -63,6 +65,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         statusItem.menu = rootMenu
         updateStatusItem()
         rebuildMenu()
+        observeLatency()
 
         let timer = Timer(
             timeInterval: 1,
@@ -76,6 +79,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func invalidate() {
+        isInvalidated = true
         statusTimer?.invalidate()
         statusTimer = nil
         NSStatusBar.system.removeStatusItem(statusItem)
@@ -215,7 +219,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         } else {
             for serverName in group.proxies {
                 let serverItem = actionItem(
-                    title: serverName,
+                    title: proxyServerTitle(serverName),
                     action: #selector(selectProxy)
                 )
                 serverItem.representedObject = ProxySelection(
@@ -230,6 +234,34 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         item.submenu = menu
         return item
+    }
+
+    private func proxyServerTitle(_ name: String) -> String {
+        guard let server = state.configService.allServers.first(where: { $0.name == name }) else { return name }
+        return "\(name)    \(state.serverLatency.status(for: server).text)"
+    }
+
+    private func observeLatency() {
+        guard !isInvalidated else { return }
+        withObservationTracking {
+            _ = state.serverLatency.isTesting
+            for server in state.configService.allServers { _ = state.serverLatency.status(for: server) }
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isInvalidated else { return }
+                self.updateLatencyTitles(in: self.rootMenu)
+                self.observeLatency()
+            }
+        }
+    }
+
+    private func updateLatencyTitles(in menu: NSMenu) {
+        for item in menu.items {
+            if let selection = item.representedObject as? ProxySelection, let name = selection.serverName {
+                item.title = proxyServerTitle(name)
+            }
+            if let submenu = item.submenu { updateLatencyTitles(in: submenu) }
+        }
     }
 
     private func proxyGroupSummary(_ group: MenuProxyGroup) -> String {

@@ -122,6 +122,8 @@ open /Applications/seeker.app
 
 ### Configuration Window
 
+- Search servers by name, address, protocol, or source, and search routing rules by value, type, action, or proxy group.
+- Click the waveform (Ping) button in **Servers** to ask the running Seeker core to test every node. Latencies also appear in the menu bar's **Proxy Groups** menu. Manual tests preserve the selected node.
 - View daemon and seeker status
 - Register/unregister the launch daemon
 - Start/stop the Seeker process
@@ -137,7 +139,7 @@ The app consists of three components:
 
 Communication between components uses XPC (Cross-Process Communication) for security and stability.
 
-The bundled Seeker core is pinned to `v20261030.0.0`, including userspace Mimic support for Hysteria2. In **Settings → Servers**, select a local Hysteria2 server to enable Mimic and configure its outbound interface, dedicated TUN device, MTU (1280–9000), and padding (0–16 bytes or Random). Leave the interface and TUN device blank for automatic selection; a blank MTU uses the default of 1500. Padding must match the server. Invalid settings are highlighted and cannot be saved. Subscription servers display their Mimic settings as read only.
+The bundled Seeker core includes manual latency testing and userspace Mimic support for Hysteria2. In **Settings → Servers**, select a local Hysteria2 server to enable Mimic and configure its outbound interface, dedicated TUN device, MTU (1280–9000), and padding (0–16 bytes or Random). Leave the interface and TUN device blank for automatic selection; a blank MTU uses the default of 1500. Padding must match the server. Invalid settings are highlighted and cannot be saved. Subscription servers display their Mimic settings as read only.
 
 The macOS app also preserves the YAML options `enabled`, `interface`, `tun_name`, `mtu`, and `padding` when saving settings, switching proxy groups, and caching subscriptions. See the [core's Mimic guide](https://github.com/gfreezy/seeker/blob/v20261030.0.0/docs/mimic.md) for configuration and platform requirements.
 

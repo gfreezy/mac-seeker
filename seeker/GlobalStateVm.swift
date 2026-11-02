@@ -54,7 +54,7 @@ class GlobalStateVm {
         }
     }
     var lastError: String?
-    var serverStats: [String: ApiServerStats] = [:]
+    let serverLatency = ServerLatencyService()
     var switchingProxyGroupName: String?
     var isSwitchingProxy: Bool { switchingProxyGroupName != nil }
     @ObservationIgnored var connectionToService: NSXPCConnection?
@@ -103,6 +103,7 @@ class GlobalStateVm {
         } catch {
             self.lastError = error.localizedDescription
         }
+        startApiStatsPolling()
 
         // Establish connection at init to keep it alive
         connectToDaemon()
@@ -186,7 +187,7 @@ class GlobalStateVm {
     private func stopApiStatsPolling() {
         apiStatsTask?.cancel()
         apiStatsTask = nil
-        serverStats = [:]
+        serverLatency.clear()
     }
 
     private func fetchApiStats(apiAddr: String) async {
@@ -194,13 +195,7 @@ class GlobalStateVm {
         do {
             let (data, _) = try await URLSession.shared.data(from: url)
             let response = try JSONDecoder().decode(ApiStatsResponse.self, from: data)
-            var stats: [String: ApiServerStats] = [:]
-            for (_, group) in response.groups {
-                for server in group.servers {
-                    stats[server.name] = server
-                }
-            }
-            serverStats = stats
+            serverLatency.update(from: response)
         } catch {
             // Silently ignore fetch errors - API may not be ready yet
         }

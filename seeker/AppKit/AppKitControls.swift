@@ -37,6 +37,7 @@ final class CallbackButton: NSButton {
 
     convenience init(title: String, handler: @escaping () -> Void) {
         self.init(title: title, target: nil, action: nil)
+        imagePosition = .imageLeading
         self.handler = handler
         target = self
         action = #selector(invoke)

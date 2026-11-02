@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ApplicationMenu.install()
         menuBarController = MenuBarController(
             state: state,
             updateService: updateService,
@@ -26,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        state.serverLatency.cancel()
         menuBarController?.invalidate()
     }
 

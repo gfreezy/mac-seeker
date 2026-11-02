@@ -224,7 +224,7 @@ final class SettingsViewController: NSSplitViewController, NSTableViewDataSource
         case .general, .dns, .tun, .performance:
             controller = SimpleSettingsViewController(section: section, service: service, onChange: changeHandler)
         case .servers:
-            controller = ServersViewController(service: service, serverStats: state.serverStats, onChange: changeHandler)
+            controller = ServersViewController(service: service, latencyService: state.serverLatency, onChange: changeHandler)
         case .groups:
             controller = ProxyGroupsViewController(service: service, onChange: changeHandler)
         case .rules:

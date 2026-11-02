@@ -11,9 +11,12 @@ final class RulesViewController: NSViewController, NSTableViewDataSource, NSTabl
 
     private let service: ConfigurationService
     private let onChange: () -> Void
+    private let searchField = NSSearchField()
     private let table = NSTableView()
     private let detail = NSView()
+    private var filteredRuleIndices: [Int] = []
     private var selectedIndex: Int?
+    private var isReloadingRules = false
 
     init(service: ConfigurationService, onChange: @escaping () -> Void) {
         self.service = service
@@ -26,6 +29,12 @@ final class RulesViewController: NSViewController, NSTableViewDataSource, NSTabl
 
     override func loadView() {
         let left = NSView()
+        searchField.placeholderString = "Search rules"
+        searchField.setAccessibilityLabel("Search rules")
+        searchField.target = self
+        searchField.action = #selector(searchRules)
+        searchField.sendsWholeSearchString = false
+        searchField.sendsSearchStringImmediately = true
         let scroll = NSScrollView()
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("rule"))
         column.width = 305
@@ -58,12 +67,15 @@ final class RulesViewController: NSViewController, NSTableViewDataSource, NSTabl
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
-        [scroll, buttons].forEach {
+        [searchField, scroll, buttons].forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false
             left.addSubview($0)
         }
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: left.topAnchor),
+            searchField.topAnchor.constraint(equalTo: left.topAnchor, constant: 8),
+            searchField.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 8),
+            searchField.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -8),
+            scroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: left.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -8),
@@ -80,15 +92,15 @@ final class RulesViewController: NSViewController, NSTableViewDataSource, NSTabl
         split.addArrangedSubview(detail)
         left.widthAnchor.constraint(equalToConstant: 325).isActive = true
         view = split
-        showPlaceholder()
+        reloadRules()
     }
 
     private var rules: [ParsedRule] { service.parsedRules }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { rules.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { filteredRuleIndices.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let rule = rules[row]
+        let rule = rules[filteredRuleIndices[row]]
         let title = NSTextField(labelWithString: rule.type.displayName)
         title.font = .systemFont(ofSize: 12, weight: .semibold)
         let action = NSTextField(labelWithString: rule.action.displayName)
@@ -116,14 +128,47 @@ final class RulesViewController: NSViewController, NSTableViewDataSource, NSTabl
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !isReloadingRules else { return }
         let row = table.selectedRow
-        guard rules.indices.contains(row) else {
+        guard filteredRuleIndices.indices.contains(row) else {
             selectedIndex = nil
             showPlaceholder()
             return
         }
-        selectedIndex = row
-        showRule(at: row)
+        let index = filteredRuleIndices[row]
+        selectedIndex = index
+        showRule(at: index)
+    }
+
+    @objc private func searchRules() {
+        reloadRules()
+    }
+
+    private func reloadRules(preservingEditor: Bool = false) {
+        let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allRules = rules
+        filteredRuleIndices = allRules.indices.filter { index in
+            let rule = allRules[index]
+            return query.isEmpty
+                || rule.value.localizedCaseInsensitiveContains(query)
+                || rule.type.displayName.localizedCaseInsensitiveContains(query)
+                || rule.type.rawValue.localizedCaseInsensitiveContains(query)
+                || rule.action.displayName.localizedCaseInsensitiveContains(query)
+        }
+
+        isReloadingRules = true
+        defer { isReloadingRules = false }
+        table.reloadData()
+        if let selectedIndex, let row = filteredRuleIndices.firstIndex(of: selectedIndex) {
+            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        } else {
+            table.deselectAll(nil)
+            // Keep the editor alive while typing even if the edited rule stops matching.
+            if !preservingEditor {
+                selectedIndex = nil
+                showPlaceholder()
+            }
+        }
     }
 
     private func clearDetail() { detail.subviews.forEach { $0.removeFromSuperview() } }
@@ -147,7 +192,7 @@ final class RulesViewController: NSViewController, NSTableViewDataSource, NSTabl
         mutation(&updated[index])
         service.parsedRules = updated
         onChange()
-        table.reloadData()
+        reloadRules(preservingEditor: true)
     }
 
     private func actionKind(for action: RuleAction) -> ActionKind {
@@ -271,32 +316,33 @@ final class RulesViewController: NSViewController, NSTableViewDataSource, NSTabl
         updated.insert(rule, at: max(0, insertion))
         service.parsedRules = updated
         onChange()
-        table.reloadData()
+        searchField.stringValue = ""
         selectedIndex = max(0, insertion)
-        table.selectRowIndexes(IndexSet(integer: max(0, insertion)), byExtendingSelection: false)
+        reloadRules()
+        showRule(at: max(0, insertion))
+        table.scrollRowToVisible(table.selectedRow)
     }
 
     private func deleteRule() {
         guard let selectedIndex, rules.indices.contains(selectedIndex) else { return }
         service.removeRule(at: selectedIndex)
         onChange()
-        table.reloadData()
         self.selectedIndex = nil
-        table.deselectAll(nil)
-        showPlaceholder()
+        reloadRules()
     }
 
     private func moveRule(offset: Int) {
-        guard let selectedIndex else { return }
-        let destination = selectedIndex + offset
-        guard rules.indices.contains(destination) else { return }
+        guard let selectedIndex, let row = filteredRuleIndices.firstIndex(of: selectedIndex) else { return }
+        let destinationRow = row + offset
+        guard filteredRuleIndices.indices.contains(destinationRow) else { return }
+        let destination = filteredRuleIndices[destinationRow]
         var updated = rules
         updated.swapAt(selectedIndex, destination)
         service.parsedRules = updated
         onChange()
         self.selectedIndex = destination
-        table.reloadData()
-        table.selectRowIndexes(IndexSet(integer: destination), byExtendingSelection: false)
-        table.scrollRowToVisible(destination)
+        reloadRules()
+        showRule(at: destination)
+        table.scrollRowToVisible(table.selectedRow)
     }
 }

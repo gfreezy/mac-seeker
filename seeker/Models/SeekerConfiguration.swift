@@ -773,11 +773,12 @@ struct ApiServerStats: Decodable {
     var name: String
     var server: String
     var `protocol`: String
-    var score: Double
-    var latency: Double
-    var successRate: Double
-    var success: Int
-    var failure: Int
+    var score: Double?
+    var latency: Double?
+    var successRate: Double?
+    var success: Int?
+    var failure: Int?
+    var pingResults: [ApiPingResult]?
 
     enum CodingKeys: String, CodingKey {
         case name, server
@@ -785,5 +786,11 @@ struct ApiServerStats: Decodable {
         case score, latency
         case successRate = "success_rate"
         case success, failure
+        case pingResults = "ping_results"
     }
+}
+
+struct ApiPingResult: Decodable {
+    var success: Bool
+    var error: String?
 }
