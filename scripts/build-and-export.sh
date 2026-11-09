@@ -226,6 +226,11 @@ if [ -n "${CURRENT_PROJECT_VERSION:-}" ]; then
     VERSION_BUILD_SETTINGS+=(CURRENT_PROJECT_VERSION="$CURRENT_PROJECT_VERSION")
 fi
 
+PACKAGE_CACHE_SETTINGS=()
+if [ -n "${SPM_PACKAGE_CACHE_PATH:-}" ]; then
+    PACKAGE_CACHE_SETTINGS+=(-packageCachePath "$SPM_PACKAGE_CACHE_PATH")
+fi
+
 # Archive the app
 echo ""
 echo "📦 Creating archive..."
@@ -235,6 +240,7 @@ xcodebuild archive \
     -configuration "$CONFIG" \
     -archivePath "$ARCHIVE_PATH" \
     -derivedDataPath "$BUILD_DIR/DerivedData" \
+    "${PACKAGE_CACHE_SETTINGS[@]}" \
     -destination "generic/platform=macOS" \
     "${CODE_SIGN_SETTINGS[@]}" \
     "${VERSION_BUILD_SETTINGS[@]}"

@@ -63,6 +63,11 @@ jobs:
       - name: Test daemon process lifecycle
         run: swift test --disable-sandbox
 
+      - name: Cache verified Sparkle archive
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/cache-sparkle-artifact.py "$RUNNER_TEMP/seeker-package-cache"
+
       - name: Build App
         env:
           # Main and tag builds reuse the fixed self-signed certificate stored
@@ -73,6 +78,7 @@ jobs:
           REQUIRE_FIXED_SIGNING_CERTIFICATE: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           MARKETING_VERSION: ${{ steps.tag_version.outputs.version }}
           CURRENT_PROJECT_VERSION: ${{ steps.tag_version.outputs.version }}
+          SPM_PACKAGE_CACHE_PATH: ${{ runner.temp }}/seeker-package-cache
         run: ./scripts/build-and-export.sh release
 
       - name: Upload App Artifact
