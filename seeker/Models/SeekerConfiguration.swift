@@ -242,6 +242,62 @@ enum ServerSource: Equatable, Hashable, Codable {
 
 // MARK: - Proxy Server
 
+struct WebSocketOptions: Codable, Equatable, Hashable {
+    var path: String = "/"
+    var headers: [String: String] = [:]
+
+    init(path: String = "/", headers: [String: String] = [:]) {
+        self.path = path
+        self.headers = headers
+    }
+
+    enum CodingKeys: String, CodingKey { case path, headers }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        path = try container.decodeIfPresent(String.self, forKey: .path) ?? "/"
+        headers = try container.decodeIfPresent([String: String].self, forKey: .headers) ?? [:]
+    }
+}
+
+struct RealityOptions: Codable, Equatable, Hashable {
+    var publicKey: String
+    var shortID: String = ""
+    var supportX25519MLKEM768: Bool = false
+
+    init(publicKey: String, shortID: String = "", supportX25519MLKEM768: Bool = false) {
+        self.publicKey = publicKey
+        self.shortID = shortID
+        self.supportX25519MLKEM768 = supportX25519MLKEM768
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case publicKey = "public-key"
+        case shortID = "short-id"
+        case supportX25519MLKEM768 = "support-x25519mlkem768"
+        case publicKeyAlias = "public_key"
+        case shortIDAlias = "short_id"
+        case supportX25519MLKEM768Alias = "support_x25519mlkem768"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        publicKey = try container.decodeIfPresent(String.self, forKey: .publicKey)
+            ?? container.decode(String.self, forKey: .publicKeyAlias)
+        shortID = try container.decodeIfPresent(String.self, forKey: .shortID)
+            ?? container.decodeIfPresent(String.self, forKey: .shortIDAlias) ?? ""
+        supportX25519MLKEM768 = try container.decodeIfPresent(Bool.self, forKey: .supportX25519MLKEM768)
+            ?? container.decodeIfPresent(Bool.self, forKey: .supportX25519MLKEM768Alias) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(publicKey, forKey: .publicKey)
+        try container.encode(shortID, forKey: .shortID)
+        try container.encode(supportX25519MLKEM768, forKey: .supportX25519MLKEM768)
+    }
+}
+
 struct ProxyServer: Codable, Equatable, Identifiable, Hashable {
     var id = UUID()
     var name: String = ""
@@ -258,6 +314,12 @@ struct ProxyServer: Codable, Equatable, Identifiable, Hashable {
     var mimic: MimicConfig?
     var vmessSecurity: String?
     var flow: String?
+    var network: String?
+    var tls: Bool?
+    var udp: Bool?
+    var wsOpts: WebSocketOptions?
+    var realityOpts: RealityOptions?
+    var clientFingerprint: String?
 
     // Source tracking (not persisted to YAML)
     var source: ServerSource = .local
@@ -273,6 +335,13 @@ struct ProxyServer: Codable, Equatable, Identifiable, Hashable {
         case mimic
         case vmessSecurity = "vmess_security"
         case flow
+        case network, tls, udp
+        case wsOpts = "ws-opts"
+        case realityOpts = "reality-opts"
+        case clientFingerprint = "client-fingerprint"
+        case wsOptsAlias = "ws_opts"
+        case realityOptsAlias = "reality_opts"
+        case clientFingerprintAlias = "client_fingerprint"
         // Clash format alternatives
         case type, server, port, cipher
         case uuid
@@ -288,6 +357,9 @@ struct ProxyServer: Codable, Equatable, Identifiable, Hashable {
         sni: String? = nil, obfsPassword: String? = nil,
         insecure: Bool? = nil, recvWindow: UInt64? = nil, mimic: MimicConfig? = nil,
         vmessSecurity: String? = nil, flow: String? = nil,
+        network: String? = nil, tls: Bool? = nil, udp: Bool? = nil,
+        wsOpts: WebSocketOptions? = nil, realityOpts: RealityOptions? = nil,
+        clientFingerprint: String? = nil,
         source: ServerSource = .local
     ) {
         self.name = name
@@ -304,6 +376,12 @@ struct ProxyServer: Codable, Equatable, Identifiable, Hashable {
         self.mimic = mimic
         self.vmessSecurity = vmessSecurity
         self.flow = flow
+        self.network = network
+        self.tls = tls
+        self.udp = udp
+        self.wsOpts = wsOpts
+        self.realityOpts = realityOpts
+        self.clientFingerprint = clientFingerprint
         self.source = source
     }
 
@@ -360,6 +438,15 @@ struct ProxyServer: Codable, Equatable, Identifiable, Hashable {
         mimic = try container.decodeIfPresent(MimicConfig.self, forKey: .mimic)
         vmessSecurity = try container.decodeIfPresent(String.self, forKey: .vmessSecurity)
         flow = try container.decodeIfPresent(String.self, forKey: .flow)
+        network = try container.decodeIfPresent(String.self, forKey: .network)
+        tls = try container.decodeIfPresent(Bool.self, forKey: .tls)
+        udp = try container.decodeIfPresent(Bool.self, forKey: .udp)
+        wsOpts = try container.decodeIfPresent(WebSocketOptions.self, forKey: .wsOpts)
+            ?? container.decodeIfPresent(WebSocketOptions.self, forKey: .wsOptsAlias)
+        realityOpts = try container.decodeIfPresent(RealityOptions.self, forKey: .realityOpts)
+            ?? container.decodeIfPresent(RealityOptions.self, forKey: .realityOptsAlias)
+        clientFingerprint = try container.decodeIfPresent(String.self, forKey: .clientFingerprint)
+            ?? container.decodeIfPresent(String.self, forKey: .clientFingerprintAlias)
 
         // Clash "uuid" field -> map to username for VMess/VLESS
         if username == nil {
@@ -383,6 +470,12 @@ struct ProxyServer: Codable, Equatable, Identifiable, Hashable {
         try container.encodeIfPresent(mimic, forKey: .mimic)
         try container.encodeIfPresent(vmessSecurity, forKey: .vmessSecurity)
         try container.encodeIfPresent(flow, forKey: .flow)
+        try container.encodeIfPresent(network, forKey: .network)
+        try container.encodeIfPresent(tls, forKey: .tls)
+        try container.encodeIfPresent(udp, forKey: .udp)
+        try container.encodeIfPresent(wsOpts, forKey: .wsOpts)
+        try container.encodeIfPresent(realityOpts, forKey: .realityOpts)
+        try container.encodeIfPresent(clientFingerprint, forKey: .clientFingerprint)
     }
 }
 

@@ -378,7 +378,7 @@ class RemoteConfigService {
     }
 
     /// Parse a VLESS URL into a ProxyServer
-    /// Format: vless://uuid@host:port?sni=xxx&allowInsecure=1&flow=xtls-rprx-vision#name
+    /// Supports TCP, WebSocket, TLS, and REALITY subscription parameters.
     private func parseVLESSURL(_ urlString: String, sourceURL: String) -> ProxyServer? {
         guard let components = URLComponents(string: urlString),
               components.scheme?.lowercased() == "vless"
@@ -395,6 +395,15 @@ class RemoteConfigService {
         var sni: String?
         var insecure: Bool?
         var flow: String?
+        var network: String?
+        var tls: Bool?
+        var security: String?
+        var wsPath = "/"
+        var wsHost: String?
+        var publicKey: String?
+        var shortID = ""
+        var clientFingerprint: String?
+        var hybrid = true
 
         for item in components.queryItems ?? [] {
             switch item.name {
@@ -404,10 +413,38 @@ class RemoteConfigService {
                 insecure = item.value == "1" || item.value == "true"
             case "flow":
                 flow = item.value.flatMap { $0.isEmpty ? nil : $0 }
+            case "type":
+                network = item.value
+            case "security":
+                security = item.value
+                tls = item.value != "none"
+            case "path":
+                wsPath = item.value ?? "/"
+            case "host":
+                wsHost = item.value
+            case "pbk":
+                publicKey = item.value.flatMap { $0.isEmpty ? nil : $0 }
+            case "sid":
+                shortID = item.value ?? ""
+            case "fp":
+                clientFingerprint = item.value
+            case "support-x25519mlkem768":
+                hybrid = item.value == "1" || item.value == "true"
             default:
                 break
             }
         }
+
+        var realityOpts: RealityOptions?
+        if security == "reality" {
+            guard let publicKey else { return nil }
+            realityOpts = RealityOptions(
+                publicKey: publicKey, shortID: shortID, supportX25519MLKEM768: hybrid
+            )
+        }
+        let wsOpts = network == "ws"
+            ? WebSocketOptions(path: wsPath, headers: wsHost.map { ["Host": $0] } ?? [:])
+            : nil
 
         return ProxyServer(
             name: name,
@@ -417,6 +454,11 @@ class RemoteConfigService {
             sni: sni,
             insecure: insecure,
             flow: flow,
+            network: network,
+            tls: tls,
+            wsOpts: wsOpts,
+            realityOpts: realityOpts,
+            clientFingerprint: clientFingerprint,
             source: .remote(url: sourceURL)
         )
     }

@@ -143,6 +143,8 @@ The bundled Seeker core includes manual latency testing and userspace Mimic supp
 
 The macOS app also preserves the YAML options `enabled`, `interface`, `tun_name`, `mtu`, and `padding` when saving settings, switching proxy groups, and caching subscriptions. See the [core's Mimic guide](https://github.com/gfreezy/seeker/blob/v20261030.0.0/docs/mimic.md) for configuration and platform requirements.
 
+Version 1.0.16 bundles [Seeker v20261109.0.0](https://github.com/gfreezy/seeker/releases/tag/v20261109.0.0), adding VLESS WebSocket and REALITY (including X25519MLKEM768). The app preserves `network`, `tls`, `udp`, `ws-opts`, `reality-opts`, and `client-fingerprint` when saving configuration or caching subscriptions, and imports the corresponding `vless://` subscription parameters. Configure these options in YAML; the existing protocol controls remain available in Settings.
+
 Release builds check for updates once per day and ask before downloading and installing. Debug builds do not start the updater. Seeker's running state is restored after a successful update when the installed build version matches the selected update. The first updater-enabled version must still be installed manually by users of v1.0.2 or earlier.
 
 ## Development
